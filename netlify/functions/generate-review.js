@@ -141,6 +141,7 @@ export async function handler(event) {
       console.error("gateway env missing", {
         openaiBase: !!process.env.OPENAI_BASE_URL, openaiKey: !!process.env.OPENAI_API_KEY,
         gwKey: !!gwKey, gwUrl: !!gwUrl,
+        envNames: Object.keys(process.env).filter((k) => /AI|OPENAI|NETLIFY|GEMINI|ANTHROPIC/i.test(k)).sort(),
       });
       return { statusCode: 503, body: JSON.stringify({ error: "gateway_not_active" }) };
     }
