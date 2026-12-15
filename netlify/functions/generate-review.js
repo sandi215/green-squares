@@ -124,14 +124,32 @@ export async function handler(event) {
       } catch { /* fall through */ }
     }
 
-    if (!process.env.OPENAI_BASE_URL) {
+    // Netlify AI Gateway injects provider vars (OPENAI_API_KEY/BASE_URL) and
+    // always injects the universal pair (NETLIFY_AI_GATEWAY_KEY/BASE_URL).
+    // Live check 15 Dec: provider vars were absent after first prod deploy,
+    // so fall back to the universal pair with explicit constructor args.
+    const gwKey = process.env.NETLIFY_AI_GATEWAY_KEY;
+    const gwUrl = (process.env.NETLIFY_AI_GATEWAY_BASE_URL || process.env.NETLIFY_AI_GATEWAY_URL || "").replace(/\/$/, "");
+    const clientConfigs = [];
+    if (process.env.OPENAI_BASE_URL && process.env.OPENAI_API_KEY) clientConfigs.push({});
+    if (gwKey && gwUrl) {
+      clientConfigs.push({ apiKey: gwKey, baseURL: gwUrl });
+      if (!/\/v1$/.test(gwUrl)) clientConfigs.push({ apiKey: gwKey, baseURL: `${gwUrl}/openai/v1` });
+      if (!/\/v1$/.test(gwUrl)) clientConfigs.push({ apiKey: gwKey, baseURL: `${gwUrl}/v1` });
+    }
+    if (!clientConfigs.length) {
+      console.error("gateway env missing", {
+        openaiBase: !!process.env.OPENAI_BASE_URL, openaiKey: !!process.env.OPENAI_API_KEY,
+        gwKey: !!gwKey, gwUrl: !!gwUrl,
+      });
       return { statusCode: 503, body: JSON.stringify({ error: "gateway_not_active" }) };
     }
 
-    const client = new OpenAI({ timeout: 28_000, maxRetries: 0 }); // no key/baseURL: gateway injects both
     let review = null;
     let lastError = null;
-    for (const model of MODELS) {
+    outer: for (const cfg of clientConfigs) {
+      const client = new OpenAI({ timeout: 28_000, maxRetries: 0, ...cfg });
+      for (const model of MODELS) {
       try {
         const completion = await client.chat.completions.create({
           model,
@@ -144,9 +162,11 @@ export async function handler(event) {
           response_format: { type: "json_object" },
         });
         review = validateReview(JSON.parse(completion.choices[0].message.content));
-        if (review) break;
+        if (review) break outer;
       } catch (e) {
         lastError = e;
+        console.error("gateway attempt failed", cfg.baseURL ? new URL(cfg.baseURL).pathname : "provider-env", model, e?.status || "", String(e?.message || e).slice(0, 200));
+      }
       }
     }
     if (!review) {
