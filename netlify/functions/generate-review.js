@@ -83,7 +83,7 @@ function validateReview(r) {
   };
 }
 
-export async function handler(event) {
+async function handler(event) {
   try {
     const body = JSON.parse(event.body || "{}");
     const db = tryDb();
@@ -192,3 +192,17 @@ export async function handler(event) {
     return { statusCode: 500, body: JSON.stringify({ error: "internal_error" }) };
   }
 }
+
+// Modern Netlify Functions syntax (default export) so the runtime treats
+// this as a current-generation function; AI Gateway env injection targets
+// this runtime. Adapter keeps the handler logic above unchanged.
+export default async (req) => {
+  const event = { body: await req.text() };
+  const res = await handler(event);
+  return new Response(res.body, {
+    status: res.statusCode,
+    headers: { "content-type": "application/json" },
+  });
+};
+
+export const config = { path: "/.netlify/functions/generate-review" };
